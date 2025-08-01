@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Spam Detector (ONNX + WASM)</title>
+
+    <!-- Tailwind CSS CDN for modern styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1a202c; /* Dark background */
+            color: #e2e8f0; /* Light text */
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            padding: 2rem;
+        }
+        .container-custom {
+            max-width: 600px;
+            width: 100%;
+            background-color: #2d3748; /* Slightly lighter dark background for card */
+            border-radius: 0.75rem; /* Rounded corners */
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05); /* Subtle shadow */
+            padding: 2.5rem;
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+        }
+        textarea {
+            background-color: #4a5568; /* Darker input background */
+            color: #e2e8f0;
+            border: 1px solid #6b7280; /* Border color */
+            border-radius: 0.5rem;
+            padding: 0.75rem;
+            resize: vertical;
+            min-height: 120px;
+            width: 100%;
+        }
+        textarea:focus {
+            outline: none;
+            border-color: #63b3ed; /* Blue focus border */
+            box-shadow: 0 0 0 3px rgba(66, 153, 225, 0.5); /* Blue focus shadow */
+        }
+        button {
+            background-color: #4299e1; /* Blue button */
+            color: white;
+            padding: 0.75rem 1.5rem;
+            border-radius: 0.5rem;
+            font-weight: 600;
+            transition: background-color 0.2s ease-in-out, transform 0.1s ease-in-out;
+            width: 100%;
+            cursor: pointer;
+            border: none;
+        }
+        button:hover {
+            background-color: #3182ce; /* Darker blue on hover */
+            transform: translateY(-2px);
+        }
+        button:active {
+            transform: translateY(0);
+        }
+        #result {
+            margin-top: 1rem;
+            font-weight: 600;
+            font-size: 1.25rem;
+            text-align: center;
+            color: #90cdf4; /* Light blue for result */
+        }
+        h1 {
+            margin-bottom: 2rem;
+            text-align: center;
+            font-weight: 700;
+            font-size: 2.5rem;
+            color: #a0aec0; /* Lighter grey for heading */
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center min-h-screen p-8">
+    <h1 class="text-4xl font-extrabold mb-8 text-blue-300">🔍 Spam Classifier</h1>
+
+    <div class="container-custom">
+        <textarea
+            id="inputText"
+            rows="4"
+            class="shadow-sm focus:ring-blue-500 focus:border-blue-500 block sm:text-sm border-gray-300 rounded-md"
+            placeholder="Enter a message to classify..."
+        ></textarea>
+
+        <button
+            class="group relative w-full flex justify-center py-2 px-4 border border-transparent text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition duration-150 ease-in-out transform hover:-translate-y-1 hover:scale-105"
+            onclick="runModel()"
+        >
+            Classify
+        </button>
+
+        <p id="result" class="text-center text-xl font-semibold text-green-400 mt-4">Result: <em>---</em></p>
+    </div>
+
+    <!-- ONNX Runtime Web CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js"></script>
+
+    <script>
+        /**
+         * Asynchronously runs the ONNX model to classify the input text as spam or ham.
+         * It retrieves text from the input field, preprocesses it,
+         * loads the ONNX model, creates an inference session,
+         * prepares the tensor input, runs the model, and displays the result.
+         */
+        async function runModel() {
+            // Get references to the input text area and the result display element
+            const text = document.getElementById("inputText").value;
+            const resultEl = document.getElementById("result");
+
+            // Clear previous result and show a loading message
+            resultEl.textContent = "Classifying...";
+            resultEl.style.color = '#90cdf4'; // Set to a neutral color for loading
+
+            // Basic input validation: if no text is entered, prompt the user
+            if (!text) {
+                resultEl.textContent = "Please enter some text to classify.";
+                resultEl.style.color = '#fc8181'; // Red for error
+                return;
+            }
+
+            // Preprocess the input text: convert to lowercase
+            const input = text.toLowerCase();
+
+            try {
+                // Create an ONNX inference session.
+                // The 'spam_model.onnx' file is expected to be available in the same directory
+                // or accessible via a correct path.
+                const session = await ort.InferenceSession.create("spam_model.onnx");
+
+                // Prepare the input tensor.
+                // The model expects a string tensor of shape [1, 1] (batch size 1, 1 feature).
+                const tensor = new ort.Tensor("string", [input], [1, 1]);
+
+                // Define the input feeds for the session.
+                // The key 'input' must match the name of the input node in your ONNX model.
+                const feeds = { input: tensor };
+
+                // Run the inference session with all outputs.
+                const output = await session.run(feeds);
+
+                // --- Start of refined output processing and logging ---
+                console.log("--- ONNX Runtime Session Outputs ---");
+                console.log("Raw output object from session.run():", output);
+                console.log("Keys returned by session.run():", Object.keys(output));
+                console.log("Output names known by ONNX Runtime session (session.outputNames):", session.outputNames);
+
+                let predictedLabel = "Unknown";
+
+                let foundLabelOutput = null;
+
+                // Iterate through all outputs returned by session.run()
+                // We'll look for *any* output that matches the characteristics of our string label.
+                for (const name of Object.keys(output)) {
+                    const outputTensor = output[name];
+
+                    if (outputTensor && outputTensor instanceof ort.Tensor) {
+                        console.log(`\nProcessing output: '${name}'`);
+                        console.log(`  Type: ${outputTensor.constructor.name}`);
+                        console.log(`  Dims: [${outputTensor.dims.join(', ')}]`);
+                        console.log(`  ONNX Data Type: ${outputTensor.type}`);
+                        console.log(`  Data property exists: ${outputTensor.data !== undefined}`);
+                        if (outputTensor.data !== undefined) {
+                            console.log(`  Data (first 5 elements):`, outputTensor.data.slice(0, 5));
+                        }
+
+                        // Identify the 'label' tensor: string type, 1 dimension, 1 element
+                        if (outputTensor.type === 'string' && outputTensor.dims.length === 1 && outputTensor.dims[0] === 1) {
+                            foundLabelOutput = outputTensor;
+                            console.log(`  Identified '${name}' as the direct string label output.`);
+                            // Found the label, no need to check other outputs for label
+                            break;
+                        }
+                    } else {
+                        console.log(`\nOutput '${name}' is NOT an ONNX Runtime Tensor. Actual type: ${typeof outputTensor}. Value:`, outputTensor);
+                    }
+                }
+
+                // Attempt to get the predicted label from the found string tensor
+                if (foundLabelOutput && foundLabelOutput.data && foundLabelOutput.data.length > 0) {
+                    predictedLabel = foundLabelOutput.data[0];
+                    console.log(`Final prediction from direct string label: ${predictedLabel}`);
+                } else {
+                    // If no suitable string label output was found, throw an error
+                    throw new Error("Could not find a suitable string label output from the model. Please check the console logs for the actual output structure of your ONNX model.");
+                }
+                // --- End of output processing ---
+
+                // Display the predicted label and set color based on classification
+                resultEl.textContent = `Result: ${predictedLabel.toUpperCase()}`;
+                // Assuming 'ham' and 'spam' are the only labels, and 'spam' is the one to highlight in red.
+                resultEl.style.color = (predictedLabel.toLowerCase() === 'spam') ? '#fc8181' : '#68d391'; // Red for spam, green for ham
+
+            } catch (err) {
+                // Catch and display any errors during the inference process
+                resultEl.textContent = "Error: " + err.message;
+                resultEl.style.color = '#fc8181'; // Red for error
+                console.error("ONNX Runtime Error:", err);
+            }
+        }
+    </script>
+</body>
+</html>
+
